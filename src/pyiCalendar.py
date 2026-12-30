@@ -99,6 +99,28 @@ from .RFC5546_SCM import RFC5546_METHODS
 
 __VERSION__ = "0.7.1a3"
 
+
+def _rdate_values(prop):
+    """Yield each start and its original DATE, DATE-TIME or PERIOD value."""
+    # _addEvent nests the previous properties in a list on each repetition.
+    pending = [prop]
+    while pending:
+        item = pending.pop()
+        if isinstance(item, list):
+            pending.extend(reversed(item))
+        else:
+            for value in item["val"]:
+                start = value[0] if isinstance(value, list) else value
+                yield start, value
+
+
+def _occurrence_sort_key(value):
+    """Compare dates and floating times without stripping zones from results."""
+    if isinstance(value, datetime):
+        return value.replace(tzinfo=None)
+    return datetime.combine(value, datetime.min.time())
+
+
 class newTZinfo(tzinfo):
     
     """ Overrides abstract class tzinfo from datetime to provide mean for TZID support from ical
@@ -578,8 +600,8 @@ class vevent:
                 if not ( type(event["DTSTART"]) == type(event["RRULE"]["UNTIL"]) ): 
                     self.Validator("3.3.10_6b")
         if "RDATE" in event and "DTSTART" in event:
-            for rdate in event["RDATE"]:
-                if not type(rdate) == type (event["DTSTART"]):
+            for rdate, _ in _rdate_values(event2validate["RDATE"]):
+                if type(rdate) is not type(event["DTSTART"]):
                     self.Validator("3.8.5.2_0", alttxt="rdate value %s does not match DTSTART: %s"%(str(rdate),str(event["DTSTART"])))
 
         if "EXDATE" in event and "DTSTART" in event:
@@ -1108,7 +1130,8 @@ class iCalendar:
                                               hour = tmp_event["DTSTART"].hour,
                                               minute = tmp_event["DTSTART"].minute,
                                               second = tmp_event["DTSTART"].second)
-                tmp_event["DTSTART"] = tmp_event["DTSTART"] +utcoffset
+                if utcoffset is not None:
+                    tmp_event["DTSTART"] += utcoffset
 
             """
             For cases where a "VEVENT" calendar component
@@ -1169,10 +1192,13 @@ class iCalendar:
             #FIXME: add here the multiple RRULE / EXRULE unfolding
             #event = #        [dtstart,dtend,rules, summary,uid,rdates,exdates] = event
 
-            if "RRULE" in tmp_event:
-                tmp_event["RRULE"]=tmp_event["RRULE"]["val"]
-            else:
-                tmp_event["RRULE"]=[]
+            rule = tmp_event["RRULE"]["val"] if "RRULE" in tmp_event else []
+            start_type = type(tmp_event["DTSTART"])
+            if "UNTIL" in rule and type(rule["UNTIL"]) is not start_type:
+                # Already flagged by validate_event. Dropping just UNTIL
+                # would turn an invalid rule into an unbounded recurrence.
+                rule = []
+            tmp_event["RRULE"] = rule
 
             if type(tmp_event["DTSTART"])==type(date(2003,5,3)):
                 WindowStart =self.OccurencesWindowStartDate.date()
@@ -1194,10 +1220,20 @@ class iCalendar:
                 ***********************************************************
             """
 
+            rdates = []
+            periods = []
             if "RDATE" in tmp_event:
-                rdates = tmp_event ["RDATE"]["val"]
-            else:
-                rdates = []
+                for start, value in _rdate_values(tmp_event["RDATE"]):
+                    # validate_event already reported incompatible values.
+                    # datetime subclasses date, so compare exact types.
+                    if type(start) is not start_type:
+                        continue
+                    if isinstance(value, list):
+                        periods.append(value)
+                    elif isinstance(value, datetime):
+                        rdates.append(self._to_FloatingTime(value))
+                    else:
+                        rdates.append(value)
 
             # issue 12 fix
             if "EXDATE" in tmp_event:
@@ -1260,27 +1296,23 @@ class iCalendar:
 
             """                
             res_slots_rdate = []
-            if len(rdates)>0:
-                #here make sure that duplication of rrule and rdate do not result in 2 instances !
-                #also apply RFC5545 §5.2 recommendation: when occurence in rrule and rdate, the length/duration is
-                #taken from rdate if rdate specifies a duration
-                if type(rdates[0])==type([]):
-                    start_rdates = [start for [start,end] in rdates ]
-                    t_res = [start for start in t_res if start.replace(tzinfo=UTC) not in start_rdates]
-                    for occur in rdates:
-                        [start,end] =occur
-                        nslot = self._get_number_slots(start,end,slot_dur)
-                        for slotincrement in range(1,nslot):
-                            res_slots_rdate.append(start+slot_dur*slotincrement)
-                    res_slots_rdate+=start_rdates
-                    res_slots_rdate = sorted(res_slots_rdate)
-
-                else:
-                    #FIXME: bug
-                    #BUG: bug
-                    #below will crash if RDATE has a bad value as the list will have a 'None'
-                    t_res = t_res + [val for val in rdates if val not in t_res and val>=tmp_event["DTSTART"] and  val>=WindowStart and val<WindowEnd]
-                self._log("319 days rdate", [rdates])
+            if rdates:
+                extra = {
+                    value for value in rdates
+                    if value >= tmp_event["DTSTART"] and WindowStart <= value < WindowEnd
+                }
+                t_res.extend(extra.difference(t_res))
+            if periods:
+                # A period supplies the duration even when RRULE also
+                # includes its start. Compare in the same form as DTSTART.
+                start_rdates = set()
+                for start, end in periods:
+                    nslot = self._get_number_slots(start, end, slot_dur)
+                    start_rdates.add(self._to_FloatingTime(start))
+                    res_slots_rdate.append(start)
+                    for slotincrement in range(1, nslot):
+                        res_slots_rdate.append(start + slot_dur * slotincrement)
+                t_res = [start for start in t_res if start not in start_rdates]
             if len(exdates)>0:
                 #remove from lisst_dates any date in exdates
                 #
@@ -1302,7 +1334,7 @@ class iCalendar:
             #FIXME: here add code for get_instances or get_slots
             t_res += res_slots
             t_res += res_slots_rdate
-            t_res = sorted(t_res)
+            t_res = sorted(t_res, key=_occurrence_sort_key)
 
             
             self._log("temp 1186: self.events_instances:",[self.events_instances])
@@ -1867,18 +1899,7 @@ class iCalendar:
         self.OccurencesWindowEndDate = datetime.strptime(end,"%Y%m%d")+timedelta(days =1)
         self.parse_loaded()
         self._flatten()
-        try:
-            #PY3 update below
-            # ⚠️ Python cannot directly compare date and datetime.
-            # This will raise TypeError:
-            self.events_instances = sorted(self.events_instances,\
-                key = lambda recur_instance: recur_instance[0] if isinstance(recur_instance[0], datetime) else datetime.combine(recur_instance[0], datetime.min.time()))
-                #key = lambda dateeve: operator.itemgetter(0).date() if type(operator.itemgetter(0)) == type(datetime.now()) else operator.itemgetter(0) )
-        except Exception as ex:
-            for ei in self.events_instances:
-                print("ei:", ei)
-            print(len(self.events_instances), str(ex))
-            raise
+        self.events_instances.sort(key=lambda row: _occurrence_sort_key(row[0]))
         return self.events_instances
 
     def Gen_iCalendar(self,append = False,method=""):

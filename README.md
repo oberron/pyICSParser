@@ -24,6 +24,12 @@ mycal.local_load(ics_fp)
 dates = mycal.get_event_instances(dtstart,dtend)
 ```
 
+If an `RDATE` has a different value type (DATE or DATE-TIME) from `DTSTART`,
+`get_event_instances` skips that value and records `3.8.5.2_0` in `mycal.lSCM`.
+If `UNTIL` has the wrong type, the parser records `3.3.10_6b` and skips the
+whole `RRULE`. The initial occurrence and compatible `RDATE` values still
+participate in the recurrence set.
+
 ## Versions
 
 * Pre-alpha
@@ -39,11 +45,10 @@ dates = mycal.get_event_instances(dtstart,dtend)
 
 ## Release Flow
 
-1. run unit test
+1. Run the tests from the repository root
 
 ```
-cd pyICSParser\test
-python test.py
+python -m unittest discover -s test
 ```
 
 2. run pyroma
