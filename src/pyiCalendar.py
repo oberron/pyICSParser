@@ -90,6 +90,7 @@ Created on Aug 4, 2011
 """
 
 from datetime import tzinfo, timedelta, datetime, date
+import io
 import uuid
 import logging
 
@@ -416,6 +417,7 @@ class vevent:
 #        self._log("rrule is:",[line])
         rrule = sRrule.split(";")
         rule_count = 0
+        numeric_byday = False
         for rule in rrule:
             rule_count +=1
 #            self._log("120 rule out rules is:",[rule])
@@ -491,6 +493,7 @@ class vevent:
                         if pos_dow == 0:
                             index = 0
                         else:
+                            numeric_byday = True
                             index = int(weekdaynum[0:pos_dow])
                         ddow = weekdaynum[pos_dow:]
                         if ddow in ldow:
@@ -533,6 +536,11 @@ class vevent:
             self.Validator("3.3.10_3",LineNumber)
         if "UNTIL" in rules and "COUNT" in rules:
             self.Validator("3.3.10_4",LineNumber)
+        # BYWEEKNO can appear before or after BYDAY.
+        freq = rules.get("FREQ")
+        if numeric_byday and (freq not in ("MONTHLY", "YEARLY") or
+                              (freq == "YEARLY" and "BYWEEKNO" in rules)):
+            self.Validator("3.3.10_11", LineNumber, sRrule)
             
         return rules
     def rrule_write(self,sRRULE):
@@ -599,10 +607,6 @@ class vevent:
                     for daypos in event["RRULE"]["BYYEARDAY"]:
                         if daypos>366 or daypos<-366:
                             self.Validator("3.3.10_11", "found BYYEARDAY value : %i while RRULE,FREQ=%s for EVENT with UID:%s"%(daypos,event["RRULE"]["FREQ"],adduid))
-                if "MONTHLY" in event["RRULE"]["FREQ"]:
-                    for daypos in event["RRULE"]["BYDAY"]:
-                        if daypos>31 or daypos<-31:
-                            self.Validator("3.3.10_11", "found BYDAY value : %i while RRULE,FREQ=%s for EVENT with UID:%s"%(daypos,event["RRULE"]["FREQ"],adduid))
             if "BYWEEKNO" in event["RRULE"]:
                 for weekpos in event["RRULE"]["BYWEEKNO"]:
                     if weekpos>53 or weekpos<-53:
@@ -817,15 +821,10 @@ class iCalendar:
 
 #        self.local_path = path
         #here check local path
-        string = open(sLocalFilePath,'r',encoding="utf-8").readlines()
-        #FIXME: add here the CRLF check and remove the \n from strings_load
-        #RFC5545_SCM["3.1_1"]
-        self.strings_load(string,conformance)
+        with open(sLocalFilePath, 'r', encoding="utf-8", newline="") as calendar:
+            self.strings_load(calendar.readlines(), conformance)
     def string_load(self,string,conformance=False):
-        string = string.replace("\r\n","\n")
-        string = string.replace("\r","\n")
-        strings = string.split("\n")
-        self.strings_load(strings, conformance)
+        self.strings_load(io.StringIO(string, newline="").readlines() or [""], conformance)
 
     def strings_load(self,strings,conformance=False):
         """Loads iCalendar from array of strings
@@ -837,7 +836,9 @@ class iCalendar:
         self.events = []
         self.events_instances = []
         self.lSCM = []
+        self.dSCM = {}
         self.vevent.lSCM =[]
+        self.vevent.dSCM = {}
         
         
         line_count = 0
@@ -849,13 +850,10 @@ class iCalendar:
             self._log("current sVCALENDAR, new line:", [self.sVCALENDAR,line], 0)
             line_count +=1
 
+            if not line.endswith(CRLF):
+                self.Validator("3.1_1", line_count, line)
+            line = line.rstrip("\r\n")
             if len(line)>1:
-                if line[-2:-1] == "\n\r":
-                    pass
-                else:
-                    #FIXME: check why the local files are not conformant
-                    self.Validator("VCALENDAR VALIDATOR: WARNING",RFC5545_SCM['3.1_1']+ "%s : %s"%(line_count,line),0)
-                    pass
                 if line[0]==" " and len(self.sVCALENDAR)>0:
                     self._log("line wrapper before",[line,self.sVCALENDAR])
                     self.sVCALENDAR[-1]=self.sVCALENDAR[-1]+line[1:].replace("\n","").replace("\r","")
