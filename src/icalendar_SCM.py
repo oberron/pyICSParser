@@ -36,7 +36,7 @@ RFC5545_SCM = {
                "3.3.10_8":"§3.3.10 The BYMINUTE Valid values are 0 to 59.",
                "3.3.10_9":"§3.3.10 The BYHOUR Valid values are 0 to 23.",
                "3.3.10_10":"§3.3.10 The BYSECOND, BYMINUTE and BYHOUR rule parts MUST NOT be specified when the associated \"DTSTART\" property has a DATE value type.",
-               "3.3.10_11":"§3.3.10 Each BYDAY value can also be preceded by a positive (+n) or negative (-n) integer.  If present, this indicates the nth occurrence of a specific day within the MONTHLY or YEARLY \"RRULE\".",
+               "3.3.10_11":"§3.3.10 Numeric BYDAY values require MONTHLY or YEARLY frequency and cannot be combined with BYWEEKNO in a YEARLY rule.",
                "3.3.10_12":"§3.3.10 The BYMONTHDAY rule part MUST NOT be specified when the FREQ rule part is set to WEEKLY.",
                "3.3.10_13":"§3.3.10 The BYYEARDAY rule part MUST NOT be specified when the FREQ rule part is set to DAILY, WEEKLY, or MONTHLY.",
                "3.3.10_14":"§3.3.10 The BYWEEKNO Valid values are 1 to 53 or -53 to -1.",
